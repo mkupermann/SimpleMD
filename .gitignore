@@ -1,0 +1,38 @@
+# Build artifacts
+build/
+DerivedData/
+*.swiftmodule
+*.swiftdoc
+*.swiftsourceinfo
+*.dSYM/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.pbxuser
+!default.pbxuser
+*.perspectivev3
+!default.perspectivev3
+
+# Editor
+*.swp
+.vscode/
+.idea/
+
+# Test outputs
+/tmp/sm_*
+/tmp/simplemd_*
+sample.docx
+*-sample.docx
+out.html
+clip.html
+
+# Logs
+*.log

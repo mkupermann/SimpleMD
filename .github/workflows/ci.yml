@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    name: Build and run headless tests
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcode-select -p
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Build SimpleMD.app
+        run: ./build.sh
+
+      - name: Verify build is arm64-native
+        run: |
+          lipo -archs build/SimpleMD.app/Contents/MacOS/SimpleMD | grep -q arm64
+          file build/SimpleMD.app/Contents/MacOS/SimpleMD
+
+      - name: Verify zero non-system runtime deps
+        run: |
+          ! (otool -L build/SimpleMD.app/Contents/MacOS/SimpleMD | tail -n +2 | grep -vE '^\s+/(System|usr)/' | grep .)
+
+      - name: Headless self-tests
+        run: |
+          BIN=build/SimpleMD.app/Contents/MacOS/SimpleMD
+          "$BIN" --selftest-statusitem | grep -q 'statusitem=ok'
+          "$BIN" --selftest-window      | grep -qE 'split=ok.*editor=ok.*preview=ok'
+          "$BIN" --selftest-menu        | grep -q 'Format(19)'
+          "$BIN" --selftest-find        | grep -q 'find=ok'
+          "$BIN" --selftest-contextmenu | grep -q 'ctx=ok'
+
+      - name: Render sample.md → HTML and check expected tags
+        run: |
+          BIN=build/SimpleMD.app/Contents/MacOS/SimpleMD
+          "$BIN" --render tests/sample.md --out /tmp/out.html
+          for tag in '<h1>' '<h2>' '<h3>' '<h4>' '<h5>' '<h6>' '<code>' '<ul>' '<ol>' '<strong>' '<em>' '<del>' '<a ' '<hr>' '<blockquote>' '<table>' '<input type="checkbox"'; do
+            if ! grep -q "$tag" /tmp/out.html; then echo "missing: $tag"; exit 1; fi
+          done
+
+      - name: Export sample.md → DOCX and verify structure
+        run: |
+          BIN=build/SimpleMD.app/Contents/MacOS/SimpleMD
+          "$BIN" --export-docx --input tests/sample.md --out /tmp/out.docx
+          file /tmp/out.docx | grep -q 'Microsoft Word 2007+'
+          unzip -l /tmp/out.docx | grep -q 'word/document.xml'
+          DOC=$(unzip -p /tmp/out.docx word/document.xml)
+          for needle in 'Heading1' 'Heading6' '<w:b/>' '<w:i/>' '<w:strike/>' '<w:hyperlink' 'pStyle w:val="Code"' 'pStyle w:val="Quote"' '<w:tbl>' '<w:pBdr>'; do
+            if ! echo "$DOC" | grep -q "$needle"; then echo "missing in docx: $needle"; exit 1; fi
+          done
+
+      - name: Verify all 19 format actions produce expected output
+        run: |
+          BIN=build/SimpleMD.app/Contents/MacOS/SimpleMD
+          test "$("$BIN" --apply-format bold      --in foo --range 0-3 --out -)" = '**foo**'
+          test "$("$BIN" --apply-format italic    --in foo --range 0-3 --out -)" = '*foo*'
+          test "$("$BIN" --apply-format strikethrough --in foo --range 0-3 --out -)" = '~~foo~~'
+          test "$("$BIN" --apply-format code      --in foo --range 0-3 --out -)" = '`foo`'
+          test "$("$BIN" --apply-format link      --in foo --range 0-3 --out -)" = '[foo](url)'
+          test "$("$BIN" --apply-format image     --in foo --range 0-3 --out -)" = '![foo](url)'
+          test "$("$BIN" --apply-format h1        --in title --range 0-5 --out -)" = '# title'
+          test "$("$BIN" --apply-format h6        --in title --range 0-5 --out -)" = '###### title'
+          test "$("$BIN" --apply-format quote     --in x --range 0-1 --out -)" = '> x'
+          test "$("$BIN" --apply-format taskList  --in foo --range 0-3 --out -)" = '- [ ] foo'

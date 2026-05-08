@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish SimpleMD.app.zip
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: vars
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build SimpleMD.app
+        run: ./build.sh
+
+      - name: Sanity-check the build
+        run: |
+          BIN=build/SimpleMD.app/Contents/MacOS/SimpleMD
+          lipo -archs "$BIN" | grep -q arm64
+          file "$BIN"
+          codesign -dv "build/SimpleMD.app" 2>&1 | grep -q 'Signature=adhoc'
+
+      - name: Headless smoke tests
+        run: |
+          BIN=build/SimpleMD.app/Contents/MacOS/SimpleMD
+          "$BIN" --selftest-statusitem | grep -q 'statusitem=ok'
+          "$BIN" --selftest-menu       | grep -q 'Format(19)'
+          "$BIN" --selftest-find       | grep -q 'find=ok'
+          "$BIN" --export-docx --input tests/sample.md --out /tmp/sample.docx
+          file /tmp/sample.docx | grep -q 'Microsoft Word'
+
+      - name: Package SimpleMD.app.zip
+        run: |
+          cd build
+          zip -X -r "../SimpleMD-${{ steps.vars.outputs.version }}.app.zip" SimpleMD.app
+          cd ..
+          ls -la SimpleMD-${{ steps.vars.outputs.version }}.app.zip
+          shasum -a 256 SimpleMD-${{ steps.vars.outputs.version }}.app.zip > SimpleMD-${{ steps.vars.outputs.version }}.app.zip.sha256
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES=$(cat <<EOF
+          ## SimpleMD ${{ github.ref_name }}
+
+          Native macOS Markdown editor — always-warm, full Markdown support, .docx export, zero non-system dependencies.
+
+          ### Install
+
+          \`\`\`bash
+          curl -L -o SimpleMD.app.zip https://github.com/mkupermann/SimpleMD/releases/download/${{ github.ref_name }}/SimpleMD-${{ steps.vars.outputs.version }}.app.zip
+          unzip SimpleMD.app.zip -d /Applications/
+          xattr -cr /Applications/SimpleMD.app
+          duti -s com.kupermann.simplemd .md all
+          duti -s com.kupermann.simplemd .markdown all
+          open /Applications/SimpleMD.app
+          \`\`\`
+
+          The \`xattr -cr\` step is required because the binary is ad-hoc signed (no Apple Developer ID). Once cleared, Gatekeeper accepts the app indefinitely.
+
+          See [\`CHANGELOG.md\`](https://github.com/mkupermann/SimpleMD/blob/main/CHANGELOG.md) for what changed.
+          EOF
+          )
+          gh release create "${{ github.ref_name }}" \
+            --title "SimpleMD ${{ github.ref_name }}" \
+            --notes "$NOTES" \
+            "SimpleMD-${{ steps.vars.outputs.version }}.app.zip" \
+            "SimpleMD-${{ steps.vars.outputs.version }}.app.zip.sha256"
